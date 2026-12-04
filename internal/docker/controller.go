@@ -5,10 +5,8 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/events"
-	"github.com/docker/docker/api/types/filters"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 
 	"github.com/home-operations/config-sidecar/internal/config"
 	"github.com/home-operations/config-sidecar/internal/state"
@@ -16,9 +14,9 @@ import (
 
 // dockerClient is the subset of the Docker API used by the controller.
 type dockerClient interface {
-	ContainerList(ctx context.Context, options container.ListOptions) ([]container.Summary, error)
-	ContainerInspect(ctx context.Context, containerID string) (container.InspectResponse, error)
-	Events(ctx context.Context, options events.ListOptions) (<-chan events.Message, <-chan error)
+	ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error)
+	ContainerInspect(ctx context.Context, containerID string, options client.ContainerInspectOptions) (client.ContainerInspectResult, error)
+	Events(ctx context.Context, options client.EventsListOptions) client.EventsResult
 }
 
 // Controller watches Docker containers and generates Gatus endpoints.
@@ -44,10 +42,11 @@ func (c *Controller) Run(ctx context.Context, cfg *config.Config) error {
 }
 
 func (c *Controller) initialSync(ctx context.Context, cfg *config.Config) error {
-	containers, err := c.client.ContainerList(ctx, container.ListOptions{})
+	result, err := c.client.ContainerList(ctx, client.ContainerListOptions{})
 	if err != nil {
 		return err
 	}
+	containers := result.Items
 
 	changed := false
 	for _, ctr := range containers {
@@ -77,12 +76,9 @@ func (c *Controller) initialSync(ctx context.Context, cfg *config.Config) error 
 }
 
 func (c *Controller) watchLoop(ctx context.Context, cfg *config.Config) error {
-	f := filters.NewArgs()
-	f.Add("type", string(events.ContainerEventType))
-	f.Add("event", "start")
-	f.Add("event", "stop")
-	f.Add("event", "die")
-	f.Add("event", "destroy")
+	f := make(client.Filters).
+		Add("type", string(events.ContainerEventType)).
+		Add("event", "start", "stop", "die", "destroy")
 
 	for {
 		if err := c.watchEvents(ctx, cfg, f); err != nil {
@@ -106,17 +102,17 @@ func (c *Controller) watchLoop(ctx context.Context, cfg *config.Config) error {
 	}
 }
 
-func (c *Controller) watchEvents(ctx context.Context, cfg *config.Config, f filters.Args) error {
-	eventCh, errCh := c.client.Events(ctx, events.ListOptions{Filters: f})
+func (c *Controller) watchEvents(ctx context.Context, cfg *config.Config, f client.Filters) error {
+	stream := c.client.Events(ctx, client.EventsListOptions{Filters: f})
 	slog.Info("watching docker events")
 
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case err := <-errCh:
+		case err := <-stream.Err:
 			return err
-		case event := <-eventCh:
+		case event := <-stream.Messages:
 			c.handleEvent(ctx, cfg, event)
 		}
 	}
@@ -129,12 +125,13 @@ func (c *Controller) handleEvent(ctx context.Context, cfg *config.Config, event 
 
 	switch action {
 	case "start":
-		info, err := c.client.ContainerInspect(ctx, containerID)
+		result, err := c.client.ContainerInspect(ctx, containerID, client.ContainerInspectOptions{})
 		if err != nil {
 			slog.Error("failed to inspect container", "id", containerID[:12], "error", err)
 			return
 		}
 
+		info := result.Container
 		labels := info.Config.Labels
 		if !hasTraefikRouter(labels) && labels[gatusURLLabel] == "" {
 			return

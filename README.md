@@ -603,9 +603,11 @@ Run unit tests:
 go test ./...
 ```
 
-Run integration tests (requires a running Docker daemon):
+Run integration tests (requires a running Docker daemon). They use the image pinned as `INTEGRATION_TEST_IMAGE` in `.github/workflows/ci.yaml` and skip when the variable isn't set:
 
 ```bash
+export INTEGRATION_TEST_IMAGE="$(sed -n 's/^ *INTEGRATION_TEST_IMAGE: *//p' .github/workflows/ci.yaml)"
+docker pull "${INTEGRATION_TEST_IMAGE}"
 go test -tags=integration -v ./internal/docker/
 ```
 

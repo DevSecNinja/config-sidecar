@@ -30,7 +30,12 @@ jobs:
           go mod tidy
           make test
       - name: Running Integration Tests
-        run: go test -tags=integration -v -count=1 ./internal/docker/ -run TestIntegration
+        env:
+          # renovate: datasource=docker depName=docker.io/library/alpine
+          INTEGRATION_TEST_IMAGE: docker.io/library/alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
+        run: |-
+          docker pull "${INTEGRATION_TEST_IMAGE}"
+          go test -tags=integration -v -count=1 ./internal/docker/ -run TestIntegration
   build:
     if: github.event_name == 'push' || github.event_name == 'release'
     strategy:
