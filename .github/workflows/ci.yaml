@@ -29,6 +29,8 @@ jobs:
         run: |-
           go mod tidy
           make test
+      - name: Pull Integration Test Image
+        run: docker pull alpine:latest
       - name: Running Integration Tests
         run: go test -tags=integration -v -count=1 ./internal/docker/ -run TestIntegration
   build:
