@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/events"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/events"
+	"github.com/moby/moby/client"
 
 	"github.com/home-operations/config-sidecar/internal/config"
 	gatusprovider "github.com/home-operations/config-sidecar/internal/provider/gatus"
@@ -20,36 +21,39 @@ import (
 type fakeDockerClient struct {
 	// eventsFunc is called each time Events() is invoked. The test controls
 	// what channels are returned on each call.
-	eventsFunc func(ctx context.Context, options events.ListOptions) (<-chan events.Message, <-chan error)
+	eventsFunc func(ctx context.Context, options client.EventsListOptions) (<-chan events.Message, <-chan error)
 
 	// containerListFunc is called for ContainerList (used by initialSync).
-	containerListFunc func(ctx context.Context, options container.ListOptions) ([]container.Summary, error)
+	containerListFunc func(ctx context.Context, options client.ContainerListOptions) ([]container.Summary, error)
 
 	// containerInspectFunc is called for ContainerInspect.
 	containerInspectFunc func(ctx context.Context, containerID string) (container.InspectResponse, error)
 }
 
-func (f *fakeDockerClient) ContainerList(ctx context.Context, options container.ListOptions) ([]container.Summary, error) {
+func (f *fakeDockerClient) ContainerList(ctx context.Context, options client.ContainerListOptions) (client.ContainerListResult, error) {
 	if f.containerListFunc != nil {
-		return f.containerListFunc(ctx, options)
+		items, err := f.containerListFunc(ctx, options)
+		return client.ContainerListResult{Items: items}, err
 	}
-	return nil, nil
+	return client.ContainerListResult{}, nil
 }
 
-func (f *fakeDockerClient) ContainerInspect(ctx context.Context, containerID string) (container.InspectResponse, error) {
+func (f *fakeDockerClient) ContainerInspect(ctx context.Context, containerID string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	if f.containerInspectFunc != nil {
-		return f.containerInspectFunc(ctx, containerID)
+		resp, err := f.containerInspectFunc(ctx, containerID)
+		return client.ContainerInspectResult{Container: resp}, err
 	}
-	return container.InspectResponse{}, nil
+	return client.ContainerInspectResult{}, nil
 }
 
-func (f *fakeDockerClient) Events(ctx context.Context, options events.ListOptions) (<-chan events.Message, <-chan error) {
+func (f *fakeDockerClient) Events(ctx context.Context, options client.EventsListOptions) client.EventsResult {
 	if f.eventsFunc != nil {
-		return f.eventsFunc(ctx, options)
+		ch, errCh := f.eventsFunc(ctx, options)
+		return client.EventsResult{Messages: ch, Err: errCh}
 	}
 	ch := make(chan events.Message)
 	errCh := make(chan error)
-	return ch, errCh
+	return client.EventsResult{Messages: ch, Err: errCh}
 }
 
 func newTestController(fc *fakeDockerClient) *Controller {
@@ -73,7 +77,7 @@ func TestWatchLoop_ReconnectsOnTransientError(t *testing.T) {
 	var callCount atomic.Int32
 
 	fc := &fakeDockerClient{
-		eventsFunc: func(ctx context.Context, _ events.ListOptions) (<-chan events.Message, <-chan error) {
+		eventsFunc: func(ctx context.Context, _ client.EventsListOptions) (<-chan events.Message, <-chan error) {
 			n := callCount.Add(1)
 			msgCh := make(chan events.Message)
 			errCh := make(chan error, 1)
@@ -133,11 +137,11 @@ func TestWatchLoop_ReSyncsAfterError(t *testing.T) {
 	var syncCount atomic.Int32
 
 	fc := &fakeDockerClient{
-		containerListFunc: func(ctx context.Context, _ container.ListOptions) ([]container.Summary, error) {
+		containerListFunc: func(ctx context.Context, _ client.ContainerListOptions) ([]container.Summary, error) {
 			syncCount.Add(1)
 			return nil, nil
 		},
-		eventsFunc: func(ctx context.Context, _ events.ListOptions) (<-chan events.Message, <-chan error) {
+		eventsFunc: func(ctx context.Context, _ client.EventsListOptions) (<-chan events.Message, <-chan error) {
 			msgCh := make(chan events.Message)
 			errCh := make(chan error, 1)
 			// Always fail so we can observe re-syncs.
@@ -176,7 +180,7 @@ func TestWatchLoop_ReSyncsAfterError(t *testing.T) {
 
 func TestWatchLoop_ReturnsOnContextCancel(t *testing.T) {
 	fc := &fakeDockerClient{
-		eventsFunc: func(ctx context.Context, _ events.ListOptions) (<-chan events.Message, <-chan error) {
+		eventsFunc: func(ctx context.Context, _ client.EventsListOptions) (<-chan events.Message, <-chan error) {
 			msgCh := make(chan events.Message)
 			errCh := make(chan error, 1)
 			go func() {
@@ -212,7 +216,7 @@ func TestWatchLoop_ReturnsOnContextCancel(t *testing.T) {
 
 func TestWatchLoop_ReturnsNilOnCleanClose(t *testing.T) {
 	fc := &fakeDockerClient{
-		eventsFunc: func(ctx context.Context, _ events.ListOptions) (<-chan events.Message, <-chan error) {
+		eventsFunc: func(ctx context.Context, _ client.EventsListOptions) (<-chan events.Message, <-chan error) {
 			msgCh := make(chan events.Message)
 			errCh := make(chan error)
 			// Close both channels to simulate a clean shutdown.

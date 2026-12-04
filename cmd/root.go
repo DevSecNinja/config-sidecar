@@ -9,7 +9,6 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/docker/docker/client"
 	"github.com/home-operations/config-sidecar/internal/config"
 	"github.com/home-operations/config-sidecar/internal/controller"
 	"github.com/home-operations/config-sidecar/internal/docker"
@@ -21,6 +20,7 @@ import (
 	"github.com/home-operations/config-sidecar/internal/resources/ingressroute"
 	"github.com/home-operations/config-sidecar/internal/resources/service"
 	"github.com/home-operations/config-sidecar/internal/state"
+	"github.com/moby/moby/client"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -66,12 +66,12 @@ func buildProvider(cfg *config.Config) provider.Provider {
 }
 
 func runDocker(ctx context.Context, cfg *config.Config, p provider.Provider) error {
-	opts := []client.Opt{client.FromEnv, client.WithAPIVersionNegotiation()}
+	opts := []client.Opt{client.FromEnv}
 	if cfg.DockerHost != "" {
 		opts = append(opts, client.WithHost(cfg.DockerHost))
 	}
 
-	dockerClient, err := client.NewClientWithOpts(opts...)
+	dockerClient, err := client.New(opts...)
 	if err != nil {
 		return fmt.Errorf("create docker client: %w", err)
 	}

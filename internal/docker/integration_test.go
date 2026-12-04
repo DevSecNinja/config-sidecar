@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/client"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/client"
 
 	"github.com/home-operations/config-sidecar/internal/config"
 	gatusprovider "github.com/home-operations/config-sidecar/internal/provider/gatus"
@@ -20,14 +20,14 @@ import (
 
 func newDockerClient(t *testing.T) *client.Client {
 	t.Helper()
-	c, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	c, err := client.New(client.FromEnv)
 	if err != nil {
 		t.Fatalf("failed to create docker client: %v", err)
 	}
 	// Verify the daemon is reachable
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := c.Ping(ctx); err != nil {
+	if _, err := c.Ping(ctx, client.PingOptions{}); err != nil {
 		t.Skipf("docker daemon not reachable, skipping integration test: %v", err)
 	}
 	return c
@@ -39,11 +39,13 @@ func startTestContainer(t *testing.T, dc *client.Client, labels map[string]strin
 	t.Helper()
 	ctx := context.Background()
 
-	resp, err := dc.ContainerCreate(ctx, &container.Config{
-		Image:  "alpine:latest",
-		Cmd:    []string{"sleep", "300"},
-		Labels: labels,
-	}, nil, nil, nil, "")
+	resp, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{
+			Image:  "alpine:latest",
+			Cmd:    []string{"sleep", "300"},
+			Labels: labels,
+		},
+	})
 	if err != nil {
 		if strings.Contains(err.Error(), "No such image") || strings.Contains(err.Error(), "not found") {
 			t.Skipf("image alpine:latest not available, skipping integration test: %v", err)
@@ -52,10 +54,10 @@ func startTestContainer(t *testing.T, dc *client.Client, labels map[string]strin
 	}
 
 	t.Cleanup(func() {
-		_ = dc.ContainerRemove(context.Background(), resp.ID, container.RemoveOptions{Force: true})
+		_, _ = dc.ContainerRemove(context.Background(), resp.ID, client.ContainerRemoveOptions{Force: true})
 	})
 
-	if err := dc.ContainerStart(ctx, resp.ID, container.StartOptions{}); err != nil {
+	if _, err := dc.ContainerStart(ctx, resp.ID, client.ContainerStartOptions{}); err != nil {
 		t.Fatalf("failed to start container: %v", err)
 	}
 
@@ -226,7 +228,7 @@ func TestIntegration_WatchLoop_StartStop(t *testing.T) {
 
 	// Stop the container
 	stopTimeout := 5
-	if err := dc.ContainerStop(ctx, containerID, container.StopOptions{Timeout: &stopTimeout}); err != nil {
+	if _, err := dc.ContainerStop(ctx, containerID, client.ContainerStopOptions{Timeout: &stopTimeout}); err != nil {
 		t.Fatalf("failed to stop container: %v", err)
 	}
 
