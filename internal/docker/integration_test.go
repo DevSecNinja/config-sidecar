@@ -33,22 +33,34 @@ func newDockerClient(t *testing.T) *client.Client {
 	return c
 }
 
+// testImage returns the pinned image the integration tests run. CI sets and
+// pre-pulls it (INTEGRATION_TEST_IMAGE in .github/workflows/ci.yaml).
+func testImage(t *testing.T) string {
+	t.Helper()
+	image := os.Getenv("INTEGRATION_TEST_IMAGE")
+	if image == "" {
+		t.Skip("INTEGRATION_TEST_IMAGE not set, skipping integration test")
+	}
+	return image
+}
+
 // startTestContainer creates and starts a container with the given labels, returning its ID.
 // The container is automatically removed when the test finishes.
 func startTestContainer(t *testing.T, dc *client.Client, labels map[string]string) string {
 	t.Helper()
 	ctx := context.Background()
+	image := testImage(t)
 
 	resp, err := dc.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{
-			Image:  "alpine:latest",
+			Image:  image,
 			Cmd:    []string{"sleep", "300"},
 			Labels: labels,
 		},
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), "No such image") || strings.Contains(err.Error(), "not found") {
-			t.Skipf("image alpine:latest not available, skipping integration test: %v", err)
+			t.Skipf("image %s not available, skipping integration test: %v", image, err)
 		}
 		t.Fatalf("failed to create container: %v", err)
 	}
