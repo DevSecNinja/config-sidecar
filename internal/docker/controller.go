@@ -74,11 +74,12 @@ func (c *Controller) initialSync(ctx context.Context, cfg *config.Config) error 
 		}
 	}
 
-	if changed {
-		c.stateManager.ForceWrite()
-	}
+	// Write the snapshot even when nothing changed or it has no endpoints:
+	// it replaces output left by an earlier run and proves the output path is
+	// writable, which the health check requires before it reports healthy.
+	c.stateManager.ForceWrite()
 
-	slog.Info("docker initial sync complete", "containers", len(containers))
+	slog.Info("docker initial sync complete", "containers", len(containers), "changed", changed)
 	return nil
 }
 

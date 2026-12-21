@@ -139,7 +139,7 @@ Containers with Traefik router labels (`traefik.http.routers.*.rule`) are automa
 
 #### Health check
 
-In Docker mode the sidecar writes its health to `--health-file` (default `/tmp/config-sidecar.health`). It is healthy while it watches Docker events and its last output write succeeded, so a failed write, for example to an output file it may not write, makes the container unhealthy instead of failing silently. `config-sidecar healthcheck` reads that file and exits 0 only when the sidecar is healthy. The image runs it as its `HEALTHCHECK`; if you change the path, pass the same `--health-file` to both. Kubernetes mode writes no health file, so the check does not apply there.
+In Docker mode the sidecar writes its health to `--health-file` (default `/tmp/config-sidecar.health`). It writes its output at startup even when it finds no endpoints, which replaces output left by an earlier run. It is healthy once that write succeeded, while it watches Docker events and its last output write succeeded, so a failed write, for example to an output file it may not write, makes the container unhealthy instead of failing silently. `config-sidecar healthcheck` reads that file and exits 0 only when the sidecar is healthy. The image runs it as its `HEALTHCHECK`; if you change the path, pass the same `--health-file` to both. Kubernetes mode writes no health file, so the check does not apply there.
 
 #### Running as non-root
 
@@ -448,6 +448,9 @@ services:
     image: ghcr.io/twin/gatus:latest
     depends_on:
       - config-sidecar
+    # Gatus exits on a configuration without endpoints, which can happen
+    # before the sidecar writes its first output; restart until it has
+    restart: unless-stopped
     environment:
       # Gatus merges every YAML file under this directory, subdirectories included
       - GATUS_CONFIG_PATH=/config

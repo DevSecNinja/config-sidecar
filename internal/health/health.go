@@ -1,8 +1,8 @@
 // Package health shares the sidecar's health between the running process and
 // the `config-sidecar healthcheck` probe through a small state file.
 //
-// The running sidecar is healthy while it watches for changes and its last
-// output write succeeded. Liveness of the process itself is already covered
+// The running sidecar is healthy once it has written its output, while it
+// watches for changes and its last output write succeeded. Liveness of the process itself is already covered
 // by the container runtime, so the file records only those two conditions.
 // It has no timestamp: an idle sidecar legitimately writes nothing for hours.
 package health
@@ -24,6 +24,9 @@ const DefaultFile = "/tmp/config-sidecar.health"
 
 const healthyLine = "ok"
 
+// errNoWriteYet keeps a new Reporter unhealthy until the first output write.
+var errNoWriteYet = errors.New("no output written yet")
+
 // Reporter records the sidecar's health state in a file. A nil *Reporter is
 // valid and does nothing, so callers need no checks.
 type Reporter struct {
@@ -37,9 +40,9 @@ type Reporter struct {
 }
 
 // NewReporter returns a Reporter that writes to path and marks the sidecar
-// unhealthy until it starts watching.
+// unhealthy until it watches for changes and has written its output once.
 func NewReporter(path string) *Reporter {
-	r := &Reporter{path: path}
+	r := &Reporter{path: path, writeErr: errNoWriteYet}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.persist()
@@ -83,6 +86,8 @@ func (r *Reporter) persist() {
 	switch {
 	case !r.watching:
 		line = "unhealthy: not watching for changes"
+	case errors.Is(r.writeErr, errNoWriteYet):
+		line = "unhealthy: " + errNoWriteYet.Error()
 	case r.writeErr != nil:
 		line = "unhealthy: last output write failed: " + r.writeErr.Error()
 	}

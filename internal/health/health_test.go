@@ -18,9 +18,26 @@ func TestReporter_StartsUnhealthy(t *testing.T) {
 	}
 }
 
+func TestReporter_UnhealthyUntilFirstWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "health")
+	r := NewReporter(path)
+	r.SetWatching(true)
+
+	err := Check(path)
+	if err == nil || !strings.Contains(err.Error(), "no output written yet") {
+		t.Fatalf("Check() = %v, want an error about the missing first write", err)
+	}
+
+	r.SetWriteResult(nil)
+	if err := Check(path); err != nil {
+		t.Fatalf("Check() = %v after the first write, want nil", err)
+	}
+}
+
 func TestReporter_HealthyWhileWatching(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "health")
 	r := NewReporter(path)
+	r.SetWriteResult(nil)
 	r.SetWatching(true)
 
 	if err := Check(path); err != nil {
@@ -37,6 +54,7 @@ func TestReporter_WriteFailureMakesUnhealthy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "health")
 	r := NewReporter(path)
 	r.SetWatching(true)
+	r.SetWriteResult(nil)
 
 	r.SetWriteResult(errors.New("permission denied"))
 	err := Check(path)
@@ -86,6 +104,7 @@ func TestReporter_PersistFailureFailsClosedAndRetries(t *testing.T) {
 	path := filepath.Join(dir, "health")
 	r := NewReporter(path)
 	r.SetWatching(true)
+	r.SetWriteResult(nil)
 	if err := Check(path); err != nil {
 		t.Fatalf("Check() = %v, want nil", err)
 	}
