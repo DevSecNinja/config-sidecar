@@ -145,7 +145,7 @@ In Docker mode the sidecar writes its health to `--health-file` (default `/tmp/c
 
 The image runs as UID and GID `65532` and has no shell. Three things need care:
 
-- **Docker API access.** Don't mount `/var/run/docker.sock` into the sidecar: the socket belongs to root and the `docker` group, so UID 65532 can't use it. Point `DOCKER_HOST` at a read-only socket proxy over TCP instead, with only the container list and events endpoints enabled, as in the [Docker Compose example](#-docker-compose-with-gatus).
+- **Docker API access.** Don't mount `/var/run/docker.sock` into the sidecar: the socket belongs to root and the `docker` group, so UID 65532 can't use it. Point `DOCKER_HOST` at a read-only socket proxy over TCP instead, with only the container list and events endpoints enabled, on an internal network that only the sidecar shares, as in the [Docker Compose example](#-docker-compose-with-gatus). The proxy has no authentication, so any container that can reach it can read other containers' details, including their environment variables.
 - **Output volume.** The image ships an empty `/config` owned by `65532`. Mount a new, empty named volume there: Docker copies that ownership into the volume, so the sidecar can write without a root init container. Start the sidecar before any other container that mounts the same volume, and mount it elsewhere in those containers, so they don't initialize the volume first. A bind mount keeps the host directory's ownership, so it has to be writable by UID 65532.
 - **Read-only root filesystem.** The sidecar writes its health file to `/tmp` by default. With `read_only: true`, mount a tmpfs there (`tmpfs: [/tmp]`, as in the example below) or point `--health-file` at another writable path. Without one, the health file is never written and the check reports the container unhealthy.
 
@@ -454,32 +454,41 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./gatus.yaml:/config/gatus.yaml:ro
+      # Replaces the sample config.yaml bundled in the Gatus image
+      - ./config.yaml:/config/config.yaml:ro
       - sidecar-output:/config/sidecar:ro
 
   config-sidecar:
     image: ghcr.io/devsecninja/config-sidecar:latest
     depends_on:
       - docker-proxy
+    # Retries until the proxy's API accepts connections
+    restart: unless-stopped
     command:
       - --mode=docker
       - --docker-default-group=Docker
       - --output=/config/config-sidecar.yaml
     environment:
       - DOCKER_HOST=tcp://docker-proxy:2375
+    networks:
+      - docker-api
     read_only: true
     tmpfs:
       - /tmp
     volumes:
       - sidecar-output:/config
 
-  # Read-only Docker API for the sidecar; the only container with the socket
+  # Read-only Docker API for the sidecar; the only container with the socket.
+  # Only the sidecar shares its network: the API has no authentication, and
+  # container inspection can expose other containers' environment variables.
   docker-proxy:
     image: lscr.io/linuxserver/socket-proxy:latest
     environment:
       - CONTAINERS=1
       - EVENTS=1
       - POST=0
+    networks:
+      - docker-api
     read_only: true
     tmpfs:
       - /run
@@ -492,6 +501,10 @@ services:
     labels:
       traefik.http.routers.whoami.rule: "Host(`whoami.example.com`)"
       traefik.http.routers.whoami.tls: "true"
+
+networks:
+  docker-api:
+    internal: true
 
 volumes:
   sidecar-output:

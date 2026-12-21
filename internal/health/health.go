@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -30,6 +31,9 @@ type Reporter struct {
 	path     string
 	watching bool
 	writeErr error
+	// dirty is set when the last persist failed, so the next update retries
+	// even if the state did not change.
+	dirty bool
 }
 
 // NewReporter returns a Reporter that writes to path and marks the sidecar
@@ -49,7 +53,7 @@ func (r *Reporter) SetWatching(watching bool) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.watching == watching {
+	if r.watching == watching && !r.dirty {
 		return
 	}
 	r.watching = watching
@@ -65,13 +69,15 @@ func (r *Reporter) SetWriteResult(err error) {
 	defer r.mu.Unlock()
 	changed := (r.writeErr == nil) != (err == nil)
 	r.writeErr = err
-	if changed {
+	if changed || r.dirty {
 		r.persist()
 	}
 }
 
 // persist writes the current state (must be called with mu held). It writes a
-// temporary file and renames it, so the probe never reads a partial file.
+// temporary file and renames it, so the probe never reads a partial file. If
+// that fails, it fails closed: an earlier "ok" must not stay readable, so the
+// old file is removed or, failing that, emptied, and the next update retries.
 func (r *Reporter) persist() {
 	line := healthyLine
 	switch {
@@ -81,22 +87,33 @@ func (r *Reporter) persist() {
 		line = "unhealthy: last output write failed: " + r.writeErr.Error()
 	}
 
-	tmp, err := os.CreateTemp(filepath.Dir(r.path), filepath.Base(r.path)+".*")
-	if err != nil {
+	if err := writeAtomically(r.path, line); err != nil {
 		slog.Error("failed to write health file", "file", r.path, "error", err)
+		if rmErr := os.Remove(r.path); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			_ = os.Truncate(r.path, 0)
+		}
+		r.dirty = true
 		return
+	}
+	r.dirty = false
+}
+
+func writeAtomically(path, line string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
 	}
 	_, writeErr := fmt.Fprintln(tmp, line)
 	closeErr := tmp.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(tmp.Name())
-		slog.Error("failed to write health file", "file", r.path, "error", err)
-		return
+		return err
 	}
-	if err := os.Rename(tmp.Name(), r.path); err != nil {
+	if err := os.Rename(tmp.Name(), path); err != nil {
 		_ = os.Remove(tmp.Name())
-		slog.Error("failed to write health file", "file", r.path, "error", err)
+		return err
 	}
+	return nil
 }
 
 // Check reads the health file at path and returns nil only if the sidecar
