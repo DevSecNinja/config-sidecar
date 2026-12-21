@@ -13,4 +13,31 @@
     "github>DevSecNinja/.github//.renovate/packageRules.json5",
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
+  packageRules: [
+    {
+      // This repository does not soak: consumers soak the published digest
+      // (DevSecNinja/truenas-apps holds each new release tag 14 days through
+      // DevSecNinja/image-release-ledger). Image build inputs (the Go builder,
+      // the dhi.io/static base) are taken without waiting, in one weekly PR so
+      // there is at most one rebuild a week. It merges once the build and
+      // Trivy gate pass; the shared rules keep majors on manual merge.
+      description: "Take image build inputs without a soak, in one weekly PR that merges after the gate",
+      matchDatasources: ["docker"],
+      minimumReleaseAge: "0",
+      additionalBranchPrefix: "",
+      groupName: "build inputs",
+      groupSlug: "build-inputs",
+      schedule: ["* 0-7 * * 6"],
+      rebaseWhen: "auto",
+    },
+    {
+      // DHI prunes superseded tags, and with rangeStrategy "pin" the image
+      // would silently drop off the dashboard once its pinned tag is gone
+      // (DevSecNinja/truenas-apps#634).
+      description: "Keep dhi.io images tracked after DHI prunes their pinned tag",
+      matchDatasources: ["docker"],
+      matchPackageNames: ["dhi.io/**"],
+      rangeStrategy: "replace",
+    },
+  ],
 }

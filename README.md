@@ -40,7 +40,15 @@ This eliminates the need to manually maintain monitoring or DNS configurations f
 ### 🐳 Using Docker
 
 ```bash
-docker pull ghcr.io/home-operations/config-sidecar:latest
+docker pull ghcr.io/devsecninja/gatus-sidecar:latest
+```
+
+[`build.yml`](.github/workflows/build.yml) publishes this fork, including Docker mode, for `linux/amd64`. Every build from `main` gets a tag with its 12-character commit SHA and moves `latest`. The first build of each UTC day also gets a `YYYY.MM.DD` release tag, which never moves; pin that tag with its digest. A build is published only after the unit tests pass and Trivy finds no fixable HIGH or CRITICAL vulnerability. The image is not soaked, so apply your own soak to new tags. It runs as UID 65532 on a [Docker Hardened Images](https://www.docker.com/products/hardened-images/) static base with no shell.
+
+Verify the build provenance of the digest you pin:
+
+```bash
+gh attestation verify oci://ghcr.io/devsecninja/gatus-sidecar@sha256:<digest> --owner DevSecNinja
 ```
 
 ### 🔨 Building from Source
@@ -694,7 +702,9 @@ Any number of providers can be added without touching the discovery or state man
 
 ## 📄 License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the GNU Affero General Public License v3.0; see the [LICENSE](LICENSE) file. The source of every published image is the commit in its `org.opencontainers.image.revision` label.
+
+The published image also contains the Go standard library (BSD-3-Clause), Go modules such as the Kubernetes and Moby clients (mostly Apache-2.0, some MIT), and the Docker Hardened Images base `dhi.io/static`. Its image definitions are [Apache-2.0](https://github.com/docker-hardened-images/catalog/blob/main/LICENSE.txt), its CA certificates are MPL-2.0 AND MIT, and its base layout data and time zone data keep their own licenses. The image label `org.opencontainers.image.licenses` is `AGPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0`. It names the main components only; the image SBOM lists the licenses of the packages and Go modules it detects. The license notices in the base layers are kept unchanged. Using these names implies no endorsement by Docker or by the upstream project.
 
 ## 🔗 Related Projects
 

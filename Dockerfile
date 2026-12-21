@@ -1,11 +1,37 @@
-FROM golang:1.26-alpine@sha256:91eda9776261207ea25fd06b5b7fed8d397dd2c0a283e77f2ab6e91bfa71079d AS builder
-WORKDIR /src
-RUN apk add --no-cache upx
-COPY . .
-RUN go mod download
-RUN CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath -o bin/config-sidecar cmd/root.go
-RUN upx --best --lzma bin/config-sidecar
+# gatus-sidecar with Docker mode, published to ghcr.io/devsecninja/gatus-sidecar
+# by .github/workflows/build.yml.
+#
+# The binary is not UPX-packed: packing hides the Go build info, so Trivy and
+# the SBOM would see no Go modules and the scan gate would pass without
+# checking them.
 
-FROM gcr.io/distroless/static@sha256:3592aa8171c77482f62bbc4164e6a2d141c6122554ace66e5cc910cadb961ff0
-COPY --from=builder /src/bin/config-sidecar /config-sidecar
+# Runtime base image, declared once for both the runtime FROM and its
+# base-image label. Docker Hardened Image static (Alpine 3.23): base layout
+# data, CA certificates and time zone data, with no shell or package manager.
+# alpine3.23, not 3.24: Trivy 0.77.0 detects no OS in alpine3.24, so the scan
+# gate would pass without scanning the base.
+ARG RUNTIME_IMAGE=dhi.io/static:20261020-alpine3.23@sha256:c262b6bf548a9adeb9fdc24fc7b845cd52010b8a47d3515abb5dddb4d172184b
+
+FROM docker.io/library/golang:1.26-alpine@sha256:91eda9776261207ea25fd06b5b7fed8d397dd2c0a283e77f2ab6e91bfa71079d AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath -o /out/config-sidecar ./cmd/root.go
+
+FROM ${RUNTIME_IMAGE}
+ARG RUNTIME_IMAGE
+ARG REVISION=unknown
+
+LABEL org.opencontainers.image.title="gatus-sidecar" \
+      org.opencontainers.image.description="Gatus endpoint config generator with a Docker mode, on a Docker Hardened static runtime" \
+      org.opencontainers.image.source="https://github.com/DevSecNinja/gatus-sidecar" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.licenses="AGPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0" \
+      org.opencontainers.image.base.name="${RUNTIME_IMAGE}"
+
+COPY --from=builder /out/config-sidecar /config-sidecar
+
+USER 65532:65532
 ENTRYPOINT ["/config-sidecar"]
