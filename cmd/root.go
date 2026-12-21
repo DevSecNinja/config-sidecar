@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"log/slog"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/home-operations/config-sidecar/internal/config"
 	"github.com/home-operations/config-sidecar/internal/controller"
 	"github.com/home-operations/config-sidecar/internal/docker"
+	"github.com/home-operations/config-sidecar/internal/health"
 	"github.com/home-operations/config-sidecar/internal/provider"
 	gatusprovider "github.com/home-operations/config-sidecar/internal/provider/gatus"
 	unboundprovider "github.com/home-operations/config-sidecar/internal/provider/unbound"
@@ -27,6 +29,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(runHealthcheck(os.Args[2:]))
+	}
+
 	cfg := config.Load()
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -47,6 +53,22 @@ func main() {
 	}
 
 	slog.Info("All controllers have finished successfully")
+}
+
+// runHealthcheck is the container health probe for Docker mode. It reads the
+// health file the running sidecar writes and exits 0 only if the sidecar is
+// watching Docker events and its last output write succeeded.
+func runHealthcheck(args []string) int {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	file := fs.String("health-file", health.DefaultFile, "Health state file written by the running sidecar")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if err := health.Check(*file); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
 }
 
 // buildProvider creates the configured output provider.
@@ -81,8 +103,11 @@ func runDocker(ctx context.Context, cfg *config.Config, p provider.Provider) err
 		}
 	}()
 
+	reporter := health.NewReporter(cfg.HealthFile)
 	stateManager := state.NewManager(cfg.Output, p)
+	stateManager.SetHealth(reporter)
 	ctrl := docker.New(stateManager, dockerClient)
+	ctrl.SetHealth(reporter)
 
 	slog.Info("starting in docker mode")
 	return ctrl.Run(ctx, cfg)

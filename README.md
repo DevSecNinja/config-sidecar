@@ -89,6 +89,7 @@ config-sidecar [options]
 | `--label-config` | `gatus.endpoint` | Docker label key for YAML template override |
 | `--label-enabled` | `gatus.enabled` | Docker label key for enabling/disabling container processing |
 | `--label-group` | `gatus.group` | Docker label key for per-container group name |
+| `--health-file` | `/tmp/config-sidecar.health` | Docker mode: health state file the sidecar writes and `config-sidecar healthcheck` reads |
 | `--provider` | `gatus` | Output provider: `gatus` or `unbound` |
 | `--unbound-default-ip` | `""` | IP address written into every Unbound `local-data` record |
 | `--unbound-record-type` | `A` | DNS record type for Unbound records (e.g. `A`, `AAAA`) |
@@ -135,6 +136,18 @@ config-sidecar --mode=docker --output=/config/config-sidecar.yaml
 ```
 
 Containers with Traefik router labels (`traefik.http.routers.*.rule`) are automatically discovered. Containers without Traefik labels are ignored unless they have an explicit `gatus.url` label. Use `gatus.enabled=false` to opt out a specific container.
+
+#### Health check
+
+In Docker mode the sidecar writes its health to `--health-file` (default `/tmp/config-sidecar.health`). It writes its output at startup even when it finds no endpoints, which replaces output left by an earlier run. It is healthy once that write succeeded, while it watches Docker events and its last output write succeeded, so a failed write, for example to an output file it may not write, makes the container unhealthy instead of failing silently. `config-sidecar healthcheck` reads that file and exits 0 only when the sidecar is healthy. The image runs it as its `HEALTHCHECK`; if you change the path, pass the same `--health-file` to both. Kubernetes mode writes no health file, so the check does not apply there.
+
+#### Running as non-root
+
+The image runs as UID and GID `65532` and has no shell. Three things need care:
+
+- **Docker API access.** Don't mount `/var/run/docker.sock` into the sidecar: the socket belongs to root and the `docker` group, so UID 65532 can't use it. Point `DOCKER_HOST` at a read-only socket proxy over TCP instead, with only the container list and events endpoints enabled, on an internal network that only the sidecar shares, as in the [Docker Compose example](#-docker-compose-with-gatus). The proxy has no authentication, so any container that can reach it can read other containers' details, including their environment variables.
+- **Output volume.** The image ships an empty `/config` owned by `65532`. Mount a new, empty named volume there: Docker copies that ownership into the volume, so the sidecar can write without a root init container. Start the sidecar before any other container that mounts the same volume, and mount it elsewhere in those containers, so they don't initialize the volume first. A bind mount keeps the host directory's ownership, so it has to be writable by UID 65532.
+- **Read-only root filesystem.** The sidecar writes its health file to `/tmp` by default. With `read_only: true`, mount a tmpfs there (`tmpfs: [/tmp]`, as in the example below) or point `--health-file` at another writable path. Without one, the health file is never written and the check reports the container unhealthy.
 
 ### 🔌 Unbound DNS Provider
 
@@ -433,20 +446,57 @@ services:
 services:
   gatus:
     image: ghcr.io/twin/gatus:latest
+    depends_on:
+      - config-sidecar
+    # Gatus exits on a configuration without endpoints, which can happen
+    # before the sidecar writes its first output; restart until it has
+    restart: unless-stopped
+    environment:
+      # Gatus merges every YAML file under this directory, subdirectories included
+      - GATUS_CONFIG_PATH=/config
     ports:
       - "8080:8080"
     volumes:
-      - gatus-config:/config
+      # Replaces the sample config.yaml bundled in the Gatus image
+      - ./config.yaml:/config/config.yaml:ro
+      - sidecar-output:/config/sidecar:ro
 
   config-sidecar:
-    image: ghcr.io/home-operations/config-sidecar:latest
+    image: ghcr.io/devsecninja/config-sidecar:latest
+    depends_on:
+      - docker-proxy
+    # Retries until the proxy's API accepts connections
+    restart: unless-stopped
     command:
       - --mode=docker
       - --docker-default-group=Docker
       - --output=/config/config-sidecar.yaml
+    environment:
+      - DOCKER_HOST=tcp://docker-proxy:2375
+    networks:
+      - docker-api
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - sidecar-output:/config
+
+  # Read-only Docker API for the sidecar; the only container with the socket.
+  # Only the sidecar shares its network: the API has no authentication, and
+  # container inspection can expose other containers' environment variables.
+  docker-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    environment:
+      - CONTAINERS=1
+      - EVENTS=1
+      - POST=0
+    networks:
+      - docker-api
+    read_only: true
+    tmpfs:
+      - /run
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - gatus-config:/config
 
   # Example monitored service
   whoami:
@@ -455,8 +505,12 @@ services:
       traefik.http.routers.whoami.rule: "Host(`whoami.example.com`)"
       traefik.http.routers.whoami.tls: "true"
 
+networks:
+  docker-api:
+    internal: true
+
 volumes:
-  gatus-config:
+  sidecar-output:
 ```
 
 ### ☸️ Kubernetes Deployment with Gatus

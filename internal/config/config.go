@@ -3,6 +3,8 @@ package config
 import (
 	"flag"
 	"time"
+
+	"github.com/home-operations/config-sidecar/internal/health"
 )
 
 type Config struct {
@@ -28,6 +30,7 @@ type Config struct {
 	LabelConfig           string
 	LabelEnabled          string
 	LabelGroup            string
+	HealthFile            string
 
 	// Provider settings
 	ProviderType      string
@@ -62,6 +65,7 @@ func Load() *Config {
 	flag.StringVar(&cfg.LabelConfig, "label-config", "gatus.endpoint", "Docker label key for YAML template override")
 	flag.StringVar(&cfg.LabelEnabled, "label-enabled", "gatus.enabled", "Docker label key for enabling/disabling container processing")
 	flag.StringVar(&cfg.LabelGroup, "label-group", "gatus.group", "Docker label key for per-container group name")
+	flag.StringVar(&cfg.HealthFile, "health-file", health.DefaultFile, "Docker mode: file the sidecar writes its health state to, read by the healthcheck subcommand")
 
 	flag.StringVar(&cfg.ProviderType, "provider", "gatus", "Output provider type: gatus or unbound")
 	flag.StringVar(&cfg.UnboundDefaultIP, "unbound-default-ip", "", "Default IP address for Unbound local-data DNS records")

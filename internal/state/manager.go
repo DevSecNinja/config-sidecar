@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/home-operations/config-sidecar/internal/endpoint"
+	"github.com/home-operations/config-sidecar/internal/health"
 	"github.com/home-operations/config-sidecar/internal/provider"
 )
 
@@ -17,6 +18,7 @@ type Manager struct {
 	endpoints  map[string]*endpoint.Endpoint // keyed by resource key (name-namespace)
 	outputFile string
 	provider   provider.Provider
+	reporter   *health.Reporter
 }
 
 // NewManager creates a new state manager with the given output provider.
@@ -26,6 +28,13 @@ func NewManager(outputFile string, p provider.Provider) *Manager {
 		outputFile: outputFile,
 		provider:   p,
 	}
+}
+
+// SetHealth reports the result of every output write to r.
+func (m *Manager) SetHealth(r *health.Reporter) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.reporter = r
 }
 
 // AddOrUpdate adds or updates an endpoint and writes state if changed
@@ -78,13 +87,16 @@ func (m *Manager) writeState() {
 	data, err := m.provider.Render(endpoints)
 	if err != nil {
 		slog.Error("failed to render state", "error", err, "provider", m.provider.Name())
+		m.reporter.SetWriteResult(err)
 		return
 	}
 
 	if err := os.WriteFile(m.outputFile, data, 0o644); err != nil {
 		slog.Error("failed to write state to file", "error", err)
+		m.reporter.SetWriteResult(err)
 		return
 	}
+	m.reporter.SetWriteResult(nil)
 
 	slog.Info("wrote consolidated state file", "file", m.outputFile, "endpoints", len(m.endpoints), "provider", m.provider.Name())
 }

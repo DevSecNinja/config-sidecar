@@ -9,6 +9,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/home-operations/config-sidecar/internal/config"
+	"github.com/home-operations/config-sidecar/internal/health"
 	"github.com/home-operations/config-sidecar/internal/state"
 )
 
@@ -23,6 +24,7 @@ type dockerClient interface {
 type Controller struct {
 	client       dockerClient
 	stateManager *state.Manager
+	reporter     *health.Reporter
 }
 
 // New creates a new Docker controller.
@@ -31,6 +33,11 @@ func New(stateManager *state.Manager, dockerClient *client.Client) *Controller {
 		client:       dockerClient,
 		stateManager: stateManager,
 	}
+}
+
+// SetHealth reports whether the controller is watching Docker events to r.
+func (c *Controller) SetHealth(r *health.Reporter) {
+	c.reporter = r
 }
 
 // Run starts the Docker controller: performs an initial sync, then watches for events.
@@ -67,11 +74,12 @@ func (c *Controller) initialSync(ctx context.Context, cfg *config.Config) error 
 		}
 	}
 
-	if changed {
-		c.stateManager.ForceWrite()
-	}
+	// Write the snapshot even when nothing changed or it has no endpoints:
+	// it replaces output left by an earlier run and proves the output path is
+	// writable, which the health check requires before it reports healthy.
+	c.stateManager.ForceWrite()
 
-	slog.Info("docker initial sync complete", "containers", len(containers))
+	slog.Info("docker initial sync complete", "containers", len(containers), "changed", changed)
 	return nil
 }
 
@@ -82,6 +90,7 @@ func (c *Controller) watchLoop(ctx context.Context, cfg *config.Config) error {
 
 	for {
 		if err := c.watchEvents(ctx, cfg, f); err != nil {
+			c.reporter.SetWatching(false)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -105,6 +114,7 @@ func (c *Controller) watchLoop(ctx context.Context, cfg *config.Config) error {
 func (c *Controller) watchEvents(ctx context.Context, cfg *config.Config, f client.Filters) error {
 	stream := c.client.Events(ctx, client.EventsListOptions{Filters: f})
 	slog.Info("watching docker events")
+	c.reporter.SetWatching(true)
 
 	for {
 		select {

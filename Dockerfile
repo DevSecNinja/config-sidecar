@@ -19,6 +19,7 @@ RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -ldflags "-s -w" -trimpath -o /out/config-sidecar ./cmd/root.go
+RUN mkdir /out/config
 
 FROM ${RUNTIME_IMAGE}
 ARG RUNTIME_IMAGE
@@ -32,6 +33,16 @@ LABEL org.opencontainers.image.title="config-sidecar" \
       org.opencontainers.image.base.name="${RUNTIME_IMAGE}"
 
 COPY --from=builder /out/config-sidecar /config-sidecar
+# An empty /config owned by the runtime user. Docker copies a mountpoint's
+# ownership from the image into a new, empty named volume, so a volume mounted
+# here is writable without a root init container or chown.
+COPY --from=builder --chown=65532:65532 /out/config /config
 
 USER 65532:65532
+
+# Docker mode only: healthy while the sidecar watches Docker events and its
+# last output write succeeded (see the README).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/config-sidecar", "healthcheck"]
+
 ENTRYPOINT ["/config-sidecar"]
