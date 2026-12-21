@@ -1,11 +1,12 @@
 ---
 # Opens or updates a `chore(main): release X.Y.Z` PR from the Conventional
 # Commits on main, through the central reusable workflow. Merging that PR
-# makes Release Please push the `vX.Y.Z` tag with the DevSecNinja Automation
-# App token, which triggers build.yml to build, scan and publish the image
-# and create the GitHub Release (skip-github-release in
-# release-please-config.json). See DevSecNinja/.github
-# docs/release-please-onboarding.md, pattern B.
+# makes Release Please create a draft GitHub Release and push its `vX.Y.Z`
+# tag at once (draft and force-tag-creation in release-please-config.json),
+# with the DevSecNinja Automation App token. The tag triggers build.yml, which
+# builds, scans and publishes the image and then publishes the draft. This is
+# the setup DevSecNinja/dotfiles uses: with skip-github-release, Release
+# Please would create no tag at all.
 name: Release Please
 
 on:

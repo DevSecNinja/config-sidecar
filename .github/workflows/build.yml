@@ -8,10 +8,11 @@
 # as an OCI archive. The publish job never executes repository code: it only
 # copies that archive to GHCR by digest, attests it, and moves `latest`.
 #
-# Releases are semver. Merging the Release Please PR (release-please.yml) pushes
-# a `vX.Y.Z` tag; that tag run builds and scans again, publishes the image as
-# `X.Y.Z` (no `v`), its 12-character commit SHA and `latest`, and then creates
-# the GitHub Release. Pushes to main and pull requests only build and scan
+# Releases are semver. Merging the Release Please PR (release-please.yml) creates
+# a draft GitHub Release and pushes its `vX.Y.Z` tag; that tag run builds and
+# scans again, publishes the image as `X.Y.Z` (no `v`) and its 12-character
+# commit SHA, moves `latest` unless a newer release holds it, and then
+# publishes the draft. Pushes to main and pull requests only build and scan
 # (pull requests also run a publish dry run), so every published image is a
 # release.
 #
@@ -218,6 +219,14 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # One release publish at a time, so the `latest` guard below sees the
+    # previous release's result. GitHub keeps one pending run per group and
+    # cancels an older pending one; rerun a cancelled release tag if needed.
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     permissions:
       contents: read
       packages: write
@@ -319,10 +328,25 @@ jobs:
               exit 1
           fi
 
+      # `latest` follows the highest release: a release older than the one
+      # `latest` holds (an out-of-order run or a rerun) leaves it alone. The
+      # major cap ignores the retired date versions (2026.12.21), which would
+      # otherwise sort above every semver release.
       - name: Move latest
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: crane tag "${IMAGE}@${DIGEST}" latest
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |-
+          current=""
+          if config="$(crane config --platform linux/amd64 "${IMAGE}:latest" 2>/dev/null)"; then
+              current="$(jq -r '.config.Labels["org.opencontainers.image.version"] // ""' <<<"${config}")"
+          fi
+          if [[ "${current}" =~ ^[0-9]{1,3}\.[0-9]+\.[0-9]+$ ]] &&
+              [[ "$(printf '%s\n%s\n' "${current}" "${VERSION}" | sort -V | tail -n 1)" != "${VERSION}" ]]; then
+              echo "::notice::latest holds ${current}, newer than ${VERSION}; it is not moved"
+          else
+              crane tag "${IMAGE}@${DIGEST}" latest
+          fi
 
       - name: Summary
         env:
@@ -338,35 +362,53 @@ jobs:
               echo "- Verify: \`gh attestation verify oci://${IMAGE}@${DIGEST} --owner DevSecNinja\`"
           } >>"${GITHUB_STEP_SUMMARY}"
 
-  # The GitHub Release comes last, after the image is published and attested,
-  # so a release never points to an image that failed to publish. Release
-  # Please only creates the tag (skip-github-release in
-  # release-please-config.json); the central composite writes git-cliff notes
-  # (cliff.toml) and creates the release in one call.
+  # The GitHub Release goes public last, after the image is published and
+  # attested, so a release never points to an image that failed to publish.
+  # Release Please created it as a draft together with this tag
+  # (release-please-config.json); this job appends the image to Release
+  # Please's notes and publishes it in one call. Drafts are mutable, so this
+  # works with Immutable Releases.
   release:
     name: GitHub Release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: publish
+    needs:
+      - build
+      - publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write # gh release create
+      contents: write # gh release edit
     steps:
       - name: Harden runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
 
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Publish the GitHub Release
-        uses: DevSecNinja/.github/actions/release-publish@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
-        with:
-          # renovate: datasource=github-releases depName=jdx/mise
-          mise-version: 2026.12.3
-          tag: ${{ github.ref_name }}
+      - name: Publish the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |-
+          if ! draft="$(gh release view "${TAG}" --repo "${REPO}" --json isDraft --jq .isDraft)"; then
+              echo "::error::No GitHub Release for ${TAG}; release tags come from Release Please, which creates the draft"
+              exit 1
+          fi
+          if [[ "${draft}" != "true" ]]; then
+              echo "::notice::${TAG} is already published"
+              exit 0
+          fi
+          notes="${RUNNER_TEMP}/release-notes.md"
+          gh release view "${TAG}" --repo "${REPO}" --json body --jq .body >"${notes}"
+          # The printf formats are Markdown, not shell expansions.
+          # shellcheck disable=SC2016
+          {
+              printf '\n\n## Image\n\n'
+              printf '`%s:%s@%s`\n\n' "${IMAGE}" "${VERSION}" "${DIGEST}"
+              printf 'Verify its build provenance:\n\n'
+              printf '```sh\ngh attestation verify oci://%s@%s --owner DevSecNinja\n```\n' "${IMAGE}" "${DIGEST}"
+          } >>"${notes}"
+          gh release edit "${TAG}" --repo "${REPO}" --notes-file "${notes}" --draft=false
 
   # Pull requests: runs Publish's setup in the same environment (the image
   # archive plus .mise.toml only, no full checkout) and the same crane push,
