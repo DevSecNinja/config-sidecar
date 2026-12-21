@@ -40,7 +40,7 @@ This eliminates the need to manually maintain monitoring or DNS configurations f
 ### 🐳 Using Docker
 
 ```bash
-docker pull ghcr.io/devsecninja/gatus-sidecar:latest
+docker pull ghcr.io/devsecninja/config-sidecar:latest
 ```
 
 [`build.yml`](.github/workflows/build.yml) publishes this fork, including Docker mode, for `linux/amd64`. Every build from `main` gets a tag with its 12-character commit SHA and moves `latest`. The first build of each UTC day also gets a `YYYY.MM.DD` release tag, which never moves; pin that tag with its digest. A build is published only after the unit tests pass and Trivy finds no fixable HIGH or CRITICAL vulnerability. The image is not soaked, so apply your own soak to new tags. It runs as UID 65532 on a [Docker Hardened Images](https://www.docker.com/products/hardened-images/) static base with no shell.
@@ -48,7 +48,7 @@ docker pull ghcr.io/devsecninja/gatus-sidecar:latest
 Verify the build provenance of the digest you pin:
 
 ```bash
-gh attestation verify oci://ghcr.io/devsecninja/gatus-sidecar@sha256:<digest> --owner DevSecNinja
+gh attestation verify oci://ghcr.io/devsecninja/config-sidecar@sha256:<digest> --owner DevSecNinja
 ```
 
 ### 🔨 Building from Source

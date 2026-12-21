@@ -1,6 +1,6 @@
 ---
-# Builds gatus-sidecar from this repository and publishes it to
-# ghcr.io/devsecninja/gatus-sidecar.
+# Builds config-sidecar from this repository and publishes it to
+# ghcr.io/devsecninja/config-sidecar.
 #
 # Trust boundary: the build job runs this repository's code (go test, go build)
 # and therefore holds no write token, no OIDC token and no registry push
@@ -42,8 +42,9 @@ concurrency:
 permissions: {}
 
 env:
-  IMAGE: ghcr.io/devsecninja/gatus-sidecar
-  # svlnas, the only host that runs gatus-sidecar, is amd64. Add linux/arm64
+  IMAGE: ghcr.io/devsecninja/config-sidecar
+  # svlnas, the only host that runs this image (as gatus-sidecar in
+  # DevSecNinja/truenas-apps), is amd64. Add linux/arm64
   # here when an arm64 host needs it; the scan and publish steps follow.
   PLATFORMS: linux/amd64
 
@@ -100,10 +101,10 @@ jobs:
           # GHCR links a package to its repository through annotations on the
           # image index.
           annotations: |
-            index:org.opencontainers.image.source=https://github.com/DevSecNinja/gatus-sidecar
+            index:org.opencontainers.image.source=https://github.com/DevSecNinja/config-sidecar
             index:org.opencontainers.image.description=Gatus endpoint config generator with a Docker mode, on a Docker Hardened static runtime
             index:org.opencontainers.image.licenses=AGPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0
-          outputs: type=oci,dest=${{ runner.temp }}/gatus-sidecar.oci.tar
+          outputs: type=oci,dest=${{ runner.temp }}/config-sidecar.oci.tar
 
       - name: Install Trivy
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
@@ -144,8 +145,8 @@ jobs:
       - name: Upload image archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gatus-sidecar-oci
-          path: ${{ runner.temp }}/gatus-sidecar.oci.tar
+          name: config-sidecar-oci
+          path: ${{ runner.temp }}/config-sidecar.oci.tar
           retention-days: 1
           if-no-files-found: error
 
@@ -172,7 +173,7 @@ jobs:
       - name: Download image archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: gatus-sidecar-oci
+          name: config-sidecar-oci
           path: ${{ runner.temp }}
 
       - name: Authenticate to GHCR
@@ -207,7 +208,7 @@ jobs:
       - name: Push by digest
         id: push
         env:
-          ARCHIVE: ${{ runner.temp }}/gatus-sidecar.oci.tar
+          ARCHIVE: ${{ runner.temp }}/config-sidecar.oci.tar
           LAYOUT: ${{ runner.temp }}/layout
         run: |
           mkdir -p "${LAYOUT}"
@@ -305,7 +306,7 @@ jobs:
         ports:
           - 5000:5000
     env:
-      IMAGE: localhost:5000/gatus-sidecar
+      IMAGE: localhost:5000/config-sidecar
     steps:
       - name: Harden runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
@@ -313,7 +314,7 @@ jobs:
       - name: Download image archive
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: gatus-sidecar-oci
+          name: config-sidecar-oci
           path: ${{ runner.temp }}
 
       - name: Check out the tool pins
@@ -333,7 +334,7 @@ jobs:
 
       - name: Push by digest, then tag
         env:
-          ARCHIVE: ${{ runner.temp }}/gatus-sidecar.oci.tar
+          ARCHIVE: ${{ runner.temp }}/config-sidecar.oci.tar
           LAYOUT: ${{ runner.temp }}/layout
         run: |-
           mkdir -p "${LAYOUT}"

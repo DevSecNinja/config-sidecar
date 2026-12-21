@@ -1,4 +1,4 @@
-# gatus-sidecar with Docker mode, published to ghcr.io/devsecninja/gatus-sidecar
+# config-sidecar with Docker mode, published to ghcr.io/devsecninja/config-sidecar
 # by .github/workflows/build.yml.
 #
 # The binary is not UPX-packed: packing hides the Go build info, so Trivy and
@@ -24,9 +24,9 @@ FROM ${RUNTIME_IMAGE}
 ARG RUNTIME_IMAGE
 ARG REVISION=unknown
 
-LABEL org.opencontainers.image.title="gatus-sidecar" \
+LABEL org.opencontainers.image.title="config-sidecar" \
       org.opencontainers.image.description="Gatus endpoint config generator with a Docker mode, on a Docker Hardened static runtime" \
-      org.opencontainers.image.source="https://github.com/DevSecNinja/gatus-sidecar" \
+      org.opencontainers.image.source="https://github.com/DevSecNinja/config-sidecar" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0" \
       org.opencontainers.image.base.name="${RUNTIME_IMAGE}"
