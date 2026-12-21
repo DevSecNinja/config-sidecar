@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/home-operations/config-sidecar/internal/endpoint"
+	"github.com/home-operations/config-sidecar/internal/health"
 	gatusprovider "github.com/home-operations/config-sidecar/internal/provider/gatus"
 )
 
@@ -262,4 +263,29 @@ func indexOf(s, substr string) int {
 		}
 	}
 	return -1
+}
+
+func TestManager_WriteFailureReportsUnhealthy(t *testing.T) {
+	dir := t.TempDir()
+	healthFile := filepath.Join(dir, "health")
+	reporter := health.NewReporter(healthFile)
+	reporter.SetWatching(true)
+
+	// The output directory does not exist, so the write fails.
+	m := NewManager(filepath.Join(dir, "missing", "out.yaml"), gatusprovider.New())
+	m.SetHealth(reporter)
+	m.AddOrUpdate("key", &endpoint.Endpoint{Name: "e", URL: "https://example.com", Interval: "1m"}, true)
+
+	if err := health.Check(healthFile); err == nil {
+		t.Fatal("health.Check() = nil after a failed write, want an error")
+	}
+
+	if err := os.Mkdir(filepath.Join(dir, "missing"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.ForceWrite()
+
+	if err := health.Check(healthFile); err != nil {
+		t.Fatalf("health.Check() = %v after a successful write, want nil", err)
+	}
 }
