@@ -55,6 +55,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      image: ${{ steps.creds.outputs.available }}
     steps:
       - name: Harden runner
         uses: DevSecNinja/.github/actions/harden-runner@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
@@ -77,12 +79,33 @@ jobs:
       - name: Unit tests
         run: go test -count=1 ./...
 
+      # Pull requests from other forks and from Dependabot get no repository
+      # secrets, and dhi.io rejects anonymous pulls. They run the unit tests
+      # only; the image is built and scanned again on main before anything is
+      # published. Outside pull requests the credentials are required.
+      - name: Check registry credentials
+        id: creds
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -n "${DOCKERHUB_TOKEN}" ]]; then
+              echo "available=true" >>"${GITHUB_OUTPUT}"
+          elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+              echo "::notice::No dhi.io credentials in this pull request (fork or Dependabot): skipping the image build, scan and publish dry run"
+              echo "available=false" >>"${GITHUB_OUTPUT}"
+          else
+              echo "::error::The DOCKERHUB_USERNAME and DOCKERHUB_TOKEN secrets are required to build the image"
+              exit 1
+          fi
+
       - name: Set up Buildx
+        if: steps.creds.outputs.available == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # dhi.io rejects anonymous pulls. BuildKit uses the credentials only to
       # pull the base image; RUN steps cannot read them.
       - name: Authenticate to dhi.io
+        if: steps.creds.outputs.available == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: dhi.io
@@ -90,6 +113,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build
+        if: steps.creds.outputs.available == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -107,6 +131,7 @@ jobs:
           outputs: type=oci,dest=${{ runner.temp }}/config-sidecar.oci.tar
 
       - name: Install Trivy
+        if: steps.creds.outputs.available == 'true'
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         with:
           # Only Trivy, pinned in .mise.toml. No cache, as for Go above.
@@ -121,6 +146,7 @@ jobs:
       # is re-exported from the build cache as a Docker archive, the format
       # `trivy image --input` reads (it does not read OCI archives).
       - name: Scan each platform
+        if: steps.creds.outputs.available == 'true'
         env:
           SCAN_DIR: ${{ runner.temp }}/scan
         run: |
@@ -143,6 +169,7 @@ jobs:
 
       # Pull requests upload it too, for the publish dry run below.
       - name: Upload image archive
+        if: steps.creds.outputs.available == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: config-sidecar-oci
@@ -294,7 +321,7 @@ jobs:
   # GHCR accepts the push.
   publish-dry-run:
     name: Publish dry run
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && needs.build.outputs.image == 'true'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 15
