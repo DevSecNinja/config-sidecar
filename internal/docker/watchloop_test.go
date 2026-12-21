@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/home-operations/config-sidecar/internal/config"
+	"github.com/home-operations/config-sidecar/internal/health"
 	gatusprovider "github.com/home-operations/config-sidecar/internal/provider/gatus"
 	"github.com/home-operations/config-sidecar/internal/state"
 )
@@ -245,5 +247,80 @@ func TestWatchLoop_ReturnsNilOnCleanClose(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("watchLoop did not return on clean channel close")
+	}
+}
+
+// waitForHealth polls the health file until check returns true or the
+// deadline passes.
+func waitForHealth(t *testing.T, path string, timeout time.Duration, want string, check func(error) bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		err := health.Check(path)
+		if check(err) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s; last health.Check() = %v", want, err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestRun_HealthFollowsEventStream(t *testing.T) {
+	dir := t.TempDir()
+	healthFile := filepath.Join(dir, "health")
+	reporter := health.NewReporter(healthFile)
+
+	firstErr := make(chan error, 1)
+	var callCount atomic.Int32
+	fc := &fakeDockerClient{
+		eventsFunc: func(ctx context.Context, _ client.EventsListOptions) (<-chan events.Message, <-chan error) {
+			msgCh := make(chan events.Message)
+			if callCount.Add(1) == 1 {
+				// The first stream fails when the test says so.
+				return msgCh, firstErr
+			}
+			// The reconnected stream stays up until the test ends.
+			errCh := make(chan error, 1)
+			go func() {
+				<-ctx.Done()
+				errCh <- ctx.Err()
+			}()
+			return msgCh, errCh
+		},
+	}
+
+	sm := state.NewManager(filepath.Join(dir, "out.yaml"), gatusprovider.New())
+	sm.SetHealth(reporter)
+	ctrl := &Controller{client: fc, stateManager: sm}
+	ctrl.SetHealth(reporter)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- ctrl.Run(ctx, testConfig())
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	healthy := func(err error) bool { return err == nil }
+	notWatching := func(err error) bool {
+		return err != nil && strings.Contains(err.Error(), "not watching")
+	}
+
+	// Healthy after the initial snapshot write and the first subscription.
+	waitForHealth(t, healthFile, 5*time.Second, "healthy", healthy)
+
+	// A stream error makes it unhealthy until the controller reconnects.
+	firstErr <- errors.New("unexpected EOF")
+	waitForHealth(t, healthFile, 5*time.Second, "unhealthy", notWatching)
+
+	// The reconnect after the 5s backoff makes it healthy again.
+	waitForHealth(t, healthFile, 15*time.Second, "healthy after reconnect", healthy)
+	if got := callCount.Load(); got < 2 {
+		t.Errorf("expected a reconnect, Events called %d times", got)
 	}
 }

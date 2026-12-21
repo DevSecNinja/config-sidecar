@@ -442,14 +442,18 @@ services:
 
 ### 🐳 Docker Compose with Gatus
 
+The restart policies and the `service_healthy` conditions in this example are required, not optional: without them the sidecar can exit before the proxy accepts connections, or Gatus before the sidecar has written its first output, and stay down.
+
 ```yaml
 services:
   gatus:
     image: ghcr.io/twin/gatus:latest
     depends_on:
-      - config-sidecar
-    # Gatus exits on a configuration without endpoints, which can happen
-    # before the sidecar writes its first output; restart until it has
+      # Healthy once the sidecar has written its first output
+      config-sidecar:
+        condition: service_healthy
+    # Gatus exits on a configuration without endpoints; restart if the
+    # sidecar's output disappears or the stack starts in another order
     restart: unless-stopped
     environment:
       # Gatus merges every YAML file under this directory, subdirectories included
@@ -464,8 +468,9 @@ services:
   config-sidecar:
     image: ghcr.io/devsecninja/config-sidecar:latest
     depends_on:
-      - docker-proxy
-    # Retries until the proxy's API accepts connections
+      docker-proxy:
+        condition: service_healthy
+    # Retries if the proxy's API is not reachable yet
     restart: unless-stopped
     command:
       - --mode=docker
@@ -484,8 +489,10 @@ services:
   # Read-only Docker API for the sidecar; the only container with the socket.
   # Only the sidecar shares its network: the API has no authentication, and
   # container inspection can expose other containers' environment variables.
+  # Pin it by digest. This is the pin DevSecNinja/truenas-apps ran on 2026-12-21;
+  # take the current one from its services/gatus/compose.yaml.
   docker-proxy:
-    image: lscr.io/linuxserver/socket-proxy:latest
+    image: docker.io/linuxserver/socket-proxy:version-3.4.9-r0@sha256:0d164a964d46a6981b97fd82809175f7348720f43db7b54856aebbfbfb3c35f2
     environment:
       - CONTAINERS=1
       - EVENTS=1
@@ -497,6 +504,11 @@ services:
       - /run
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2375/_ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 3
 
   # Example monitored service
   whoami:
