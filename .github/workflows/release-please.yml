@@ -1,0 +1,31 @@
+---
+# Opens or updates a `chore(main): release X.Y.Z` PR from the Conventional
+# Commits on main, through the central reusable workflow. Merging that PR
+# makes Release Please push the `vX.Y.Z` tag with the DevSecNinja Automation
+# App token, which triggers build.yml to build, scan and publish the image
+# and create the GitHub Release (skip-github-release in
+# release-please-config.json). See DevSecNinja/.github
+# docs/release-please-onboarding.md, pattern B.
+name: Release Please
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    uses: DevSecNinja/.github/.github/workflows/release-please.yml@be4ad185104ac024876f6a1db398786a5511d435 # v6.1.0
+    permissions:
+      contents: write # push the release branch and the vX.Y.Z tag
+      pull-requests: write # open and update the release PR
+    secrets:
+      AUTOMATION_APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}

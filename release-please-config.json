@@ -1,0 +1,20 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "include-v-in-tag": true,
+  "skip-github-release": true,
+  "bump-minor-pre-major": false,
+  "bump-patch-for-minor-pre-major": false,
+  "draft": false,
+  "draft-pull-request": false,
+  "prerelease": false,
+  "bootstrap-sha": "4f918969f8be7c1cedc42fcaedf0659653233b22",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "config-sidecar",
+      "changelog-path": "CHANGELOG.md"
+    }
+  }
+}

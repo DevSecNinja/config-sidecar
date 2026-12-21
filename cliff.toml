@@ -1,0 +1,36 @@
+# Release notes for the GitHub Release that build.yml creates on each vX.Y.Z
+# tag (DevSecNinja/.github actions/release-publish runs git-cliff --latest
+# --strip all). Release Please writes CHANGELOG.md separately.
+# See https://git-cliff.org/docs/configuration
+
+[changelog]
+body = """
+{%- for group, commits in commits | group_by(attribute="group") %}
+### {{ group | upper_first }}
+{% for commit in commits -%}
+- {% if commit.scope %}**{{ commit.scope }}**: {% endif %}{{ commit.message | upper_first }} ([`{{ commit.id | truncate(length=7, end="") }}`](https://github.com/DevSecNinja/config-sidecar/commit/{{ commit.id }}))
+{% endfor %}
+{%- endfor %}"""
+trim = true
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+commit_preprocessors = [
+    { pattern = '\n.*', replace = "" },
+]
+commit_parsers = [
+    { message = "^feat", group = "Features" },
+    { message = "^fix", group = "Bug Fixes" },
+    { message = "^perf", group = "Performance" },
+    { message = "^refactor", group = "Refactoring" },
+    { message = "^docs", group = "Documentation" },
+    { message = "^ci", group = "CI/CD" },
+    { message = "^chore\\(main\\): release", skip = true },
+    { message = "^chore", group = "Miscellaneous" },
+    { message = ".*", group = "Other" },
+]
+filter_commits = false
+tag_pattern = "v[0-9].*"
+sort_commits = "newest"
