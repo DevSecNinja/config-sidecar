@@ -24,11 +24,13 @@ RUN mkdir /out/config
 FROM ${RUNTIME_IMAGE}
 ARG RUNTIME_IMAGE
 ARG REVISION=unknown
+ARG VERSION=dev
 
 LABEL org.opencontainers.image.title="config-sidecar" \
       org.opencontainers.image.description="Gatus endpoint config generator with a Docker mode, on a Docker Hardened static runtime" \
       org.opencontainers.image.source="https://github.com/DevSecNinja/config-sidecar" \
       org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.licenses="AGPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0" \
       org.opencontainers.image.base.name="${RUNTIME_IMAGE}"
 

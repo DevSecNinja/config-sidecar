@@ -43,7 +43,7 @@ This eliminates the need to manually maintain monitoring or DNS configurations f
 docker pull ghcr.io/devsecninja/config-sidecar:latest
 ```
 
-[`build.yml`](.github/workflows/build.yml) publishes this fork, including Docker mode, for `linux/amd64`. Every build from `main` gets a tag with its 12-character commit SHA and moves `latest`. The first build of each UTC day also gets a `YYYY.MM.DD` release tag, which never moves; pin that tag with its digest. A build is published only after the unit tests pass and Trivy finds no fixable HIGH or CRITICAL vulnerability. The image is not soaked, so apply your own soak to new tags. It runs as UID 65532 on a [Docker Hardened Images](https://www.docker.com/products/hardened-images/) static base with no shell.
+[`build.yml`](.github/workflows/build.yml) publishes this fork, including Docker mode, for `linux/amd64`. Releases follow [semantic versioning](https://semver.org): Release Please opens a release pull request from the Conventional Commits on `main`; merging it creates a draft GitHub Release and its `vX.Y.Z` tag. That tag publishes the image as `X.Y.Z` (without the `v`), with its 12-character commit SHA as a second tag, moves `latest` unless a newer release already holds it, and then publishes the release with the image digest in its notes. A release tag never moves; pin it with its digest. Pushes to `main` that are not released publish nothing. A build is published only after the unit tests pass and Trivy finds no fixable HIGH or CRITICAL vulnerability. The image is not soaked, so apply your own soak to new releases. It runs as UID 65532 on a [Docker Hardened Images](https://www.docker.com/products/hardened-images/) static base with no shell.
 
 Verify the build provenance of the digest you pin:
 
