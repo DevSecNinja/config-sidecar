@@ -13,6 +13,12 @@
     "github>DevSecNinja/.github//.renovate/packageRules.json5",
     "github>DevSecNinja/.github//.renovate/semanticCommits.json5",
   ],
+  // This repository is a fork (of home-operations/gatus-sidecar). The Renovate
+  // app skips forks unless their config enables fork processing, and it stopped
+  // running here in July 2026 (#84).
+  forkProcessing: "enabled",
+  // Moved from the upstream .renovaterc.json5, which Renovate never read here.
+  postUpdateOptions: ["gomodTidy", "gomodUpdateImportPaths"],
   packageRules: [
     {
       // This repository does not soak: consumers soak the published digest
